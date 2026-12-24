@@ -333,6 +333,10 @@ section.view::before{border:1px solid var(--line);border-bottom:3px solid var(--
 #v-clientes .row{border-top:3px solid var(--accent)}#v-clientes .av{background:var(--panel-2)}
 .etapa{background:var(--panel-2)}
 button.alert,button.row{text-align:left;width:100%;cursor:pointer}
+
+.calc b{text-align:right;overflow-wrap:anywhere}
+.tempo{margin:0;padding:0 0 0 18px;list-style:none;border-left:2px solid var(--line)}.tempo li{position:relative;padding:0 0 12px}.tempo li::before{content:"";position:absolute;left:-24px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.fld input:user-invalid,.fld select:user-invalid{border-color:var(--bad)}
 </style>
 </head>
 <body>
@@ -601,6 +605,11 @@ function compor(v){
     const bar=caixa("toolbar",[]); bar.innerHTML=`<input type="search" data-filtrar="${v}" aria-label="Filtrar lista" placeholder="${v==="despesas"?"Buscar descrição ou categoria":"Buscar nome, camisa ou contato"}">`;
     el.querySelector(v==="despesas"?".col-a":".quadro").before(bar);
   }
+  if(v==="resumo") el.querySelector(".col-a")?.insertAdjacentHTML("beforeend",blocoCaixa());
+  if(v==="lotes"){
+    const soma=st=>S.pedidos.filter(p=>p.status===st).reduce((a,p)=>a+pecasDe(p),0)+S.estoque.filter(e=>e.status===(st==="recebido"?"disponivel":st)).reduce((a,e)=>a+(e.qtd||0),0);
+    el.querySelector(".c-lot").insertAdjacentHTML("beforebegin",`<div class="kpis">${[["Esperando encomenda",S.pedidos.filter(p=>p.status==="pago").reduce((a,p)=>a+pecasDe(p),0)+estPlanejado().reduce((a,e)=>a+(e.qtd||0),0)],["A caminho",soma("encomendado")],["Chegaram, falta entregar ou vender",soma("recebido")],["Pedidos atrasados",S.pedidos.filter(atrasado).length]].map(([n,q])=>`<div class="kpi"><div class="lab">${n}</div><div class="val">${q}</div></div>`).join("")}</div>`);
+  }
   el.insertAdjacentHTML("beforeend",'<i class="feito" hidden></i>');
 }
 /* formulários divididos em etapas */
@@ -632,6 +641,28 @@ document.addEventListener("click",e=>{
 document.addEventListener("input",e=>{ const v=e.target.dataset&&e.target.dataset.filtrar; if(!v) return; const q=normNome(e.target.value); document.querySelectorAll(`#v-${v} .row`).forEach(r=>r.hidden=!normNome(r.textContent).includes(q)); });
 /* cancelar pedido pela lista pede confirmação */
 document.addEventListener("change",e=>{ const st=e.target.closest("select[data-st]"); if(st&&st.value==="cancelado"&&!confirm("Cancelar este pedido?")){ e.stopImmediatePropagation(); render(); } },true);
+function blocoCaixa(){
+  const m=S.mes, ps=S.pedidos.filter(p=>vendido(p)&&(p.dataPedido||"").startsWith(m)), ds=S.despesas.filter(d=>(d.data||"").startsWith(m));
+  const soma=(l,f)=>l.reduce((a,x)=>a+f(x),0), fat=soma(ps,valorPedido), gasto=soma(ds,d=>d.valor||0), sobra=soma(ps,p=>valorPedido(p)-custoPedido(p))-gasto;
+  const cat={}; ds.forEach(d=>{ const k=CAT_DESP[d.categoria]||d.categoria||"Outros"; cat[k]=(cat[k]||0)+(d.valor||0); });
+  return `<div class="box"><h3>Dinheiro do mês</h3><div class="calc">${[["Faturado (vendas do mês)",fat],["Já recebido dessas vendas",soma(ps,recebidoDe)],["Falta receber dessas vendas",soma(ps,faltaDe)],["Custo das camisas",soma(ps,custoPedido)],["Despesas",gasto],["Lucro real",sobra]].map(([n,v])=>`<div><span>${n}</span><b class="num">${brl(v)}</b></div>`).join("")}</div>
+  <p class="tip">Lucro real = faturado − custo das camisas − despesas. Não é o dinheiro em caixa.</p>${Object.keys(cat).length?`<h3>Onde mais saiu dinheiro</h3>${barras(Object.entries(cat).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>[k,v,brl(v)]))}`:""}</div>`;
+}
+function ordCli(l){ const k=S.ordCli; return !k?l:l.slice().sort((a,b)=>k==="total"?b.total-a.total:k==="ultima"?(b.ultima||"").localeCompare(a.ultima||""):a.nome.localeCompare(b.nome)); }
+function fichaPedido(id){
+  const p=S.pedidos.find(x=>x.id===id); if(!p) return;
+  const linha=(a,b)=>`<div><span>${a}</span><b>${b}</b></div>`, grupo=(t,h)=>`<h4 class="etapa">${t}</h4><div class="calc">${h}</div>`, en=p.entrega||{};
+  abrirModal(`<h2>Pedido ${num(p.numero)||""}</h2>
+  ${grupo("Cliente",linha(esc(p.cliente),esc(p.contato||"sem contato")))}
+  ${grupo("Camisas",itensDe(p).map(it=>linha(esc(nomeItem(it)),(it.qtd||1)+" un.")).join(""))}
+  ${grupo("Valores",linha("Venda",brl(valorPedido(p)))+linha("Custo"+(custoFixo(p)?"":" (estimado)"),brl(custoPedido(p)))+linha("Lucro",brl(valorPedido(p)-custoPedido(p)))+linha("Recebido",brl(recebidoDe(p)))+linha("Falta",brl(faltaDe(p))))}
+  ${grupo("Pagamentos",(p.pagamentos||[]).map(x=>linha(esc(FORMAS[x.forma]||"Não informado")+(x.data?" · "+fmtD(x.data):""),brl(x.valor))).join("")||"Nenhum pagamento registrado.")}
+  ${grupo("Prazo e entrega",[["Situação",(STATUS.find(x=>x[0]===p.status)||[])[1]],["Pedido em",p.dataPedido&&fmtD(p.dataPedido)],["Encomendado em",p.dataEncomenda&&fmtD(p.dataEncomenda)],["Previsão",p.dataEncomenda&&fmtD(previsao(p.dataEncomenda))],["Chegou em",p.dataChegada&&fmtD(p.dataChegada)],["Entregue em",p.dataEntrega&&fmtD(p.dataEntrega)],["Entrega",ENTREGAS[en.tipo]],["Local",esc(en.endereco)],["Rastreio",esc(en.rastreio)],["Observações",esc(p.obs)]].filter(x=>x[1]).map(x=>linha(...x)).join(""))}
+  <h4 class="etapa">Linha do tempo</h4><ol class="tempo">${(p.historico||[]).slice().reverse().map(h=>`<li><b>${esc(h.acao)}</b><br><span class="muted small">${new Date(h.t).toLocaleString("pt-BR")} · ${esc(h.quem)}</span></li>`).join("")||"<li>Sem registros.</li>"}</ol>
+  <div class="sheet-acts"><span></span><button type="button" class="btn" data-close>Fechar</button></div>`);
+}
+document.addEventListener("click",e=>{ const b=e.target.closest("[data-det]"); if(b) fichaPedido(b.dataset.det); });
+document.addEventListener("change",e=>{ if(e.target.id==="ord-cli"){ S.ordCli=e.target.value; render(); } });
 function ajustarFab(){
   const v=S.view, f=$("#fab");
   f.textContent = v==="interessados" ? "+ Interessado" : v==="despesas" ? "+ Despesa" : v==="estoque" ? "+ Estoque" : "+ Pedido";
@@ -743,7 +774,7 @@ function linhaPedido(p){
       <select class="st s-${p.status}" data-st="${p.id}" aria-label="Status de ${esc(p.cliente)}">${STATUS.map(([k,n])=>`<option value="${k}" ${k===p.status?"selected":""}>${n}</option>`).join("")}</select>
       ${falta>0&&ativo(p)?`<button class="btn sm" data-pagar="${p.id}">Registrar pagamento</button>`:""}
       ${p.status==="encomendado"?`<button class="btn sm" data-msg="${p.id}">Copiar mensagem</button>`:""}
-      <button class="btn sm" data-ed="${p.id}">Abrir</button>
+      <button class="btn sm" data-det="${p.id}">Detalhes</button><button class="btn sm" data-ed="${p.id}">Editar</button>
     </div></div>`;
 }
 function rPedidos(){
@@ -856,14 +887,14 @@ function rEstoque(){
       <div class="kpi"><div class="lab">A caminho</div><div class="val">${soma(cam)}</div><div class="sub">${soma(plan)} no próximo lote</div></div>
     </div>
     ${!S.estoque.length?`<div class="empty"><strong>Nenhuma camisa no estoque.</strong>Toque em “+ Estoque” pra adicionar camisas sem cliente. Escolha “No próximo lote” e elas entram junto com os pedidos, contando pro desconto do fornecedor.</div>`:`
-    <div class="toolbar"><input type="search" id="fe-q" placeholder="Buscar camisa" aria-label="Buscar camisa" value="${esc(S.feq||"")}"><select id="fe-t" aria-label="Tamanho"><option value="">Todos os tamanhos</option>${[...new Set(S.estoque.map(e=>e.tamanho).filter(Boolean))].map(t=>`<option ${t===S.fet?"selected":""}>${esc(t)}</option>`).join("")}</select></div>
+    <div class="toolbar"><input type="search" id="fe-q" placeholder="Buscar camisa" aria-label="Buscar camisa" value="${esc(S.feq||"")}"><label class="chip"><input type="checkbox" id="fe-u" ${S.feu?"checked":""}> Só última unidade</label><select id="fe-t" aria-label="Tamanho"><option value="">Todos os tamanhos</option>${[...new Set(S.estoque.map(e=>e.tamanho).filter(Boolean))].map(t=>`<option ${t===S.fet?"selected":""}>${esc(t)}</option>`).join("")}</select></div>
     ${bloco("Comigo, pra vender",disp,"Nenhuma camisa disponível agora.")}
     ${bloco("A caminho",cam,"Nada a caminho.")}
     ${bloco("No próximo lote",plan,"Nenhuma camisa de estoque esperando encomenda.")}
     ${esg.length?`<details class="box"><summary>Esgotadas (${esg.length})</summary><div class="list" style="margin-top:10px">${ord(esg).map(linhaEst).join("")}</div></details>`:""}`}`;
 }
-function filtrarEst(){ const q=(S.feq||"").toLowerCase(), t=S.fet||""; document.querySelectorAll("#v-estoque .peca").forEach(c=>c.hidden=!(c.dataset.n.includes(q)&&(!t||c.dataset.t===t))); }
-document.addEventListener("input",e=>{ if(e.target.id==="fe-q") S.feq=e.target.value; else if(e.target.id==="fe-t") S.fet=e.target.value; else return; filtrarEst(); });
+function filtrarEst(){ const q=(S.feq||"").toLowerCase(), t=S.fet||""; document.querySelectorAll("#v-estoque .peca").forEach(c=>c.hidden=!(c.dataset.n.includes(q)&&(!t||c.dataset.t===t)&&(!S.feu||!!c.querySelector(".arte .pill")))); }
+document.addEventListener("input",e=>{ if(e.target.id==="fe-q") S.feq=e.target.value; else if(e.target.id==="fe-t") S.fet=e.target.value; else if(e.target.id==="fe-u") S.feu=e.target.checked; else return; filtrarEst(); });
 /* várias camisas de uma vez: uma linha por modelo e tamanho */
 function formEstoqueVarios(sitInicial){
   let linhas=[{camisa:"",tipo:"torcedor",tamanho:"G",qtd:1,extras:[]}];
@@ -1016,9 +1047,9 @@ function rClientes(){
       <div class="kpi hi"><div class="lab">Voltaram a comprar</div><div class="val">${voltaram}</div><div class="sub">${todos.length?Math.round(100*voltaram/todos.length)+"% dos clientes":"—"}</div></div>
       ${meta?`<div class="kpi"><div class="lab">Prêmios pra entregar</div><div class="val">${comPremio.reduce((a,c)=>a+c.premios-c.usados,0)}</div><div class="sub">a cada ${meta} camisas: ${esc(CFG.fidelidade.premio)}</div></div>`:""}
     </div>
-    <div class="toolbar"><input id="busca-cli" type="search" placeholder="Buscar cliente" value="${esc(S.buscaCli)}" aria-label="Buscar cliente">${[["todos","Todos"],["voltaram","Voltaram"],["premio","Com prêmio"]].map(([k,n])=>`<button type="button" class="btn${fc===k?" pri":""}" data-fc="${k}">${n}</button>`).join("")}</div>
+    <div class="toolbar"><input id="busca-cli" type="search" placeholder="Buscar cliente" value="${esc(S.buscaCli)}" aria-label="Buscar cliente">${[["todos","Todos"],["voltaram","Voltaram"],["premio","Com prêmio"]].map(([k,n])=>`<button type="button" class="btn${fc===k?" pri":""}" data-fc="${k}">${n}</button>`).join("")}<select id="ord-cli" aria-label="Ordenar clientes">${[["","Ordem padrão"],["total","Quem mais gastou"],["ultima","Compra mais recente"],["nome","Nome"]].map(([k,n])=>`<option value="${k}" ${k===(S.ordCli||"")?"selected":""}>${n}</option>`).join("")}</select></div>
     ${!todos.length?`<div class="empty"><strong>Nenhum cliente ainda.</strong>A lista monta sozinha a partir dos pedidos registrados.</div>`:
-      l.length?`<div class="list">${l.map(c=>{
+      l.length?`<div class="list">${ordCli(l).map(c=>{
         const tem=c.premios-c.usados;
         return `<div class="row">
         <div class="main"><div class="t"><span class="av">${esc(c.nome.trim().slice(0,1).toUpperCase())}</span>${esc(c.nome)} ${c.n>=3?'<span class="pill s-recebido">Fiel</span>':c.n===2?'<span class="pill s-pago">Voltou</span>':""}</div>
