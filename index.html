@@ -564,7 +564,7 @@ $("#entrar").addEventListener("click", async ()=>{
 $("#sair").addEventListener("click", ()=>signOut(auth));
 onAuthStateChanged(auth, user=>{
   unsubs.forEach(u=>u()); unsubs=[];
-  if(!user){ DB=null; ["pedidos","interessados","lotes","despesas","clientes","estoque"].forEach(c=>S[c]=[]); mostrarApp(false); return; }
+  if(!user){ DB=null; S.contas=[]; S.contasOk=false; S.contasErro=null; ["pedidos","interessados","lotes","despesas","clientes","estoque"].forEach(c=>S[c]=[]); mostrarApp(false); return; }
   USER=user.email; $("#user-email").textContent=user.email; DB=fs; mostrarApp(true); render();
   const falha = e => { if(e.code==="permission-denied"){ signOut(auth); msgLogin("A conta "+user.email+" não tem acesso à loja."); } else erroDb(e); };
   ["pedidos","interessados","lotes","despesas","clientes","estoque"].forEach(col=>{
@@ -573,6 +573,7 @@ onAuthStateChanged(auth, user=>{
       S.ready[col]=true; render();
     }, falha));
   });
+  unsubs.push(onSnapshot(collection(fs,"contas"), snap=>{ S.contas=snap.docs.map(d=>({id:d.id,...d.data()})); S.contasOk=true; render(); }, e=>{ S.contasOk=false; S.contasErro=e.code||"erro"; render(); }));
   unsubs.push(onSnapshot(doc(fs,"config","loja"), snap=>{ aplicarConfig(snap.exists()?snap.data():null); S.ready.config=true; render(); }, falha));
 });
 
@@ -610,6 +611,8 @@ function compor(v){
     el.querySelector(v==="despesas"?".col-a":".quadro").before(bar);
   }
   if(v==="despesas") el.querySelector(".col-a").insertAdjacentHTML("beforeend",blocoFluxo()+blocoReceber());
+  if(v==="despesas") el.querySelector(".col-a").insertAdjacentHTML("afterbegin",blocoContas());
+  if(v==="resumo") el.querySelector(".col-a")?.insertAdjacentHTML("afterbegin",alertaContas());
   if(v==="relatorios") el.insertAdjacentHTML("beforeend",blocoGiro());
   if(v==="estoque") el.querySelector(".toolbar").insertAdjacentHTML("beforeend",'<button type="button" class="btn" id="cat">Copiar catálogo</button>');
   if(v==="resumo") el.querySelector(".col-a")?.insertAdjacentHTML("beforeend",blocoCaixa());
@@ -675,8 +678,9 @@ function blocoFluxo(){
   const linhas=[0,1,2,3,4,5].map(i=>{ const m=isoD(new Date(d.getFullYear(),d.getMonth()-i,1)).slice(0,7);
     let ent=0; S.pedidos.forEach(p=>{ if(Array.isArray(p.pagamentos)) p.pagamentos.forEach(x=>{ if((x.data||p.dataPedido||"").startsWith(m)) ent+=x.valor||0; }); else if((p.dataPedido||"").startsWith(m)) ent+=recebidoDe(p); });
     const sai=S.despesas.filter(x=>(x.data||"").startsWith(m)).reduce((a,x)=>a+(x.valor||0),0);
-    return `<tr><td>${nomeDoMes(m).slice(0,3)}</td><td>${brl(ent)}</td><td>${brl(sai)}</td><td><b>${brl(ent-sai)}</b></td></tr>`; });
-  return `<div class="box"><h3>Fluxo de caixa</h3><div class="rola"><table><thead><tr><th>Mês</th><th>Entrou</th><th>Despesas</th><th>Diferença</th></tr></thead><tbody>${linhas.join("")}</tbody></table></div><p class="tip">Não desconta o pagamento ao fornecedor, só o que está lançado em Despesas. Não é saldo de conta.</p></div>`;
+    const merc=(S.contas||[]).filter(c=>c.categoria==="mercadoria").flatMap(c=>c.pagamentos||[]).filter(x=>x.data.startsWith(m)).reduce((a,x)=>a+x.valor,0), saiu=sai+merc;
+    return `<tr><td>${nomeDoMes(m).slice(0,3)}</td><td>${brl(ent)}</td><td>${brl(saiu)}</td><td><b>${brl(ent-saiu)}</b></td></tr>`; });
+  return `<div class="box"><h3>Fluxo de caixa</h3><div class="rola"><table><thead><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Diferença</th></tr></thead><tbody>${linhas.join("")}</tbody></table></div><p class="tip">Saiu = Despesas lançadas + pagamentos de mercadoria em Contas a pagar. Não é lucro nem saldo de conta.</p></div>`;
 }
 function blocoReceber(){
   const l=S.pedidos.filter(p=>faltaDe(p)>0).sort((a,b)=>(a.dataPedido||"").localeCompare(b.dataPedido||""));
@@ -696,6 +700,62 @@ document.addEventListener("click",e=>{
   if(e.target.id==="cat"){ const b=e.target; const manual=()=>abrirModal(`<h2>Catálogo</h2><div class="fld"><textarea rows="12" readonly aria-label="Texto do catálogo">${esc(textoCatalogo())}</textarea></div><div class="sheet-acts"><span></span><button type="button" class="btn" data-close>Fechar</button></div>`);
     if(navigator.clipboard) navigator.clipboard.writeText(textoCatalogo()).then(()=>b.textContent="Copiado!",manual); else manual(); }
 });
+/* ----- Contas a pagar ----- */
+const CAT_CONTA={mercadoria:"Mercadoria (fornecedor)",...CAT_DESP};
+const pagoDe=c=>r2((c.pagamentos||[]).reduce((a,x)=>a+x.valor,0));
+const saldoDe=c=>c.cancelada?0:r2(c.total-pagoDe(c));
+const situacaoConta=c=>c.cancelada?"Cancelada":saldoDe(c)<=0?"Paga":c.vencimento<hoje()?"Vencida":"Pendente";
+function alertaContas(){
+  const a=(S.contas||[]).filter(c=>saldoDe(c)>0&&diasEntre(hoje(),c.vencimento)<=7); if(!a.length) return "";
+  return `<div class="alert bad">${a.filter(c=>situacaoConta(c)==="Vencida").length} conta(s) vencida(s) e ${a.filter(c=>situacaoConta(c)!=="Vencida").length} vencendo em 7 dias · ${brl(a.reduce((t,c)=>t+saldoDe(c),0))}</div>`;
+}
+function blocoContas(){
+  if(!S.contasOk) return `<div class="box"><h3>Contas a pagar</h3><p>${S.contasErro?"O banco recusou a leitura ("+esc(S.contasErro)+"). Libere a coleção <b>contas</b> nas regras do Firestore. O resto do sistema segue normal.":"Carregando…"}</p></div>`;
+  const f=S.fconta||"Abertas", l=S.contas.filter(c=>f==="Todas"||(f==="Abertas"?saldoDe(c)>0:situacaoConta(c)===f)).sort((a,b)=>a.vencimento.localeCompare(b.vencimento));
+  const forn={}; S.contas.filter(c=>!c.cancelada).forEach(c=>{ const o=forn[c.credor]||(forn[c.credor]=[0,0]); o[0]+=c.total; o[1]+=pagoDe(c); });
+  return `<div class="box"><h3>Contas a pagar · ${brl(S.contas.reduce((a,c)=>a+saldoDe(c),0))}</h3>
+  <div class="toolbar"><button type="button" class="btn pri" data-nova>+ Conta</button><select id="f-conta" aria-label="Situação">${["Abertas","Vencida","Pendente","Paga","Cancelada","Todas"].map(x=>`<option ${x===f?"selected":""}>${x}</option>`).join("")}</select><input type="search" data-filtrar-conta placeholder="Fornecedor ou categoria" aria-label="Filtrar contas"></div>
+  <div class="list" id="l-contas">${l.map(c=>`<button type="button" class="row btn" data-conta="${c.id}"><span class="main"><span class="t">${esc(c.credor)}${c.parcelas>1?` · ${c.parcela}/${c.parcelas}`:""}</span><br><span class="d">${esc(c.descricao)} · ${esc(CAT_CONTA[c.categoria]||"")}<br>${situacaoConta(c)} · vence ${fmtD(c.vencimento)}</span></span><b class="num">${brl(saldoDe(c))}</b></button>`).join("")||"<p class='muted'>Nenhuma conta aqui.</p>"}</div>
+  ${Object.keys(forn).length?`<h3>Por fornecedor / credor</h3><div class="rola"><table><tr><th>Nome</th><th>Contratado</th><th>Pago</th><th>Falta</th></tr>${Object.entries(forn).map(([n,[t,pg]])=>`<tr><td>${esc(n)}</td><td>${brl(t)}</td><td>${brl(pg)}</td><td>${brl(t-pg)}</td></tr>`).join("")}</table></div>`:""}</div>`;
+}
+const campo=(id,rot,tipo,val,extra="")=>`<div class="fld"><label for="${id}">${rot}</label><input id="${id}" type="${tipo}" value="${esc(val??"")}" ${extra}></div>`;
+const opcoes=(o,sel)=>Object.entries(o).map(([k,n])=>`<option value="${k}" ${k===sel?"selected":""}>${n}</option>`).join("");
+function somaMes(d,i){ const [a,m,dia]=d.split("-").map(Number), ult=new Date(a,m+i,0).getDate(); return isoD(new Date(a,m-1+i,Math.min(dia,ult))); }
+function formConta(c){
+  const ed=!!c; c=c||{categoria:"mercadoria",lancamento:hoje(),vencimento:hoje(),pagamentos:[]}; const aberto=ed&&saldoDe(c)>0;
+  abrirModal(`<h2>${ed?"Conta":"Nova conta"}</h2><form id="fc">
+  ${campo("c-credor","Fornecedor ou credor","text",c.credor,"required")}${campo("c-desc","Descrição","text",c.descricao,"required")}
+  <div class="fld"><label for="c-cat">Categoria</label><select id="c-cat" ${pagoDe(c)?"disabled":""}>${opcoes(CAT_CONTA,c.categoria)}</select></div>
+  ${campo("c-total",ed?"Valor desta conta (R$)":"Valor total (R$)","number",c.total,'step="0.01" min="0.01" required')}
+  ${ed?"":campo("c-n","Parcelas (mensais)","number",1,'min="1" max="24" required')}
+  ${campo("c-lanc","Lançada em","date",c.lancamento,"required")}${campo("c-venc",ed?"Vencimento":"1º vencimento","date",c.vencimento,"required")}
+  ${campo("c-obs","Observações","text",c.obs)}
+  <div class="sheet-acts">${ed&&!c.cancelada&&!pagoDe(c)?'<button type="button" class="btn danger" id="c-canc">Cancelar conta</button>':"<span></span>"}<span class="toolbar"><button type="button" class="btn" data-close>Fechar</button><button class="btn pri" type="submit">Salvar</button></span></div></form>
+  ${ed?`<h4 class="etapa">Pago ${brl(pagoDe(c))} · falta ${brl(saldoDe(c))}</h4>${(c.pagamentos||[]).map(x=>`<p>${fmtD(x.data)} · ${esc(FORMAS[x.forma]||"")} · <b>${brl(x.valor)}</b></p>`).join("")}
+  ${aberto?`${campo("g-val","Valor pago (R$)","number",saldoDe(c),'step="0.01"')}${campo("g-data","Data","date",hoje())}<div class="fld"><label for="g-forma">Forma</label><select id="g-forma">${opcoes(FORMAS,"pix")}</select></div><button type="button" class="btn pri" id="g-ok">Registrar pagamento</button>`:""}
+  ${pagoDe(c)?'<button type="button" class="btn" id="g-undo">Desfazer último pagamento</button>':""}`:""}`);
+  const salva=x=>{ const {id,...d}=x; return salvar("contas",id,{...d,por:USER}); }, fim=m=>{ fecharModal(); toast(m); };
+  $("#fc").addEventListener("submit",async e=>{ e.preventDefault(); const btn=e.submitter; btn.disabled=true;
+    const tot=r2(parseFloat($("#c-total").value)), base={credor:$("#c-credor").value.trim(),descricao:$("#c-desc").value.trim(),categoria:$("#c-cat").value,lancamento:$("#c-lanc").value,obs:$("#c-obs").value.trim()};
+    if(ed){ if(tot<pagoDe(c)){ toast("O valor não pode ser menor que o já pago."); btn.disabled=false; return; }
+      if(await salva({...c,...base,total:tot,vencimento:$("#c-venc").value})) fim("Conta salva"); else btn.disabled=false; return; }
+    const n=Math.max(1,parseInt($("#c-n").value)||1), cent=Math.round(tot*100), q=Math.floor(cent/n), grupo=novoId(), v1=$("#c-venc").value;
+    for(let i=0;i<n;i++) if(!await salva({id:grupo+"-"+(i+1),...base,total:(i===n-1?cent-q*(n-1):q)/100,vencimento:somaMes(v1,i),parcela:i+1,parcelas:n,grupo,totalCompra:tot,pagamentos:[]})){ toast(`Só ${i} de ${n} parcelas foram salvas. Confira a lista.`); return; }
+    fim("Conta salva"); });
+  $("#c-canc")?.addEventListener("click",async()=>{ if(confirm("Cancelar esta conta?")&&await salva({...c,cancelada:true})) fim("Conta cancelada"); });
+  $("#g-ok")?.addEventListener("click",async e=>{ const v=r2(parseFloat($("#g-val").value)), data=$("#g-data").value||hoje();
+    if(!(v>0)||v>saldoDe(c)){ toast("Valor deve ser maior que zero e até "+brl(saldoDe(c))); return; }
+    e.target.disabled=true; const pags=[...(c.pagamentos||[]),{valor:v,data,forma:$("#g-forma").value}];
+    /* mercadoria já entra no custo das camisas: não vira despesa. O id fixo impede duplicar. */
+    if(c.categoria!=="mercadoria"&&!await salvar("despesas",`cp-${c.id}-${pags.length}`,{descricao:c.credor+" · "+c.descricao,valor:v,data,categoria:c.categoria,por:USER})) return;
+    if(await salva({...c,pagamentos:pags})) fim("Pagamento registrado"); });
+  $("#g-undo")?.addEventListener("click",async()=>{ if(!confirm("Desfazer o último pagamento?")) return; const pags=c.pagamentos.slice(0,-1);
+    if(c.categoria!=="mercadoria"&&!await apagar("despesas",`cp-${c.id}-${c.pagamentos.length}`)) return;
+    if(await salva({...c,pagamentos:pags})) fim("Pagamento desfeito"); });
+}
+document.addEventListener("click",e=>{ if(e.target.closest("[data-nova]")) return formConta(); const b=e.target.closest("[data-conta]"); if(b) formConta(S.contas.find(c=>c.id===b.dataset.conta)); });
+document.addEventListener("change",e=>{ if(e.target.id==="f-conta"){ S.fconta=e.target.value; render(); } });
+document.addEventListener("input",e=>{ if(!e.target.matches("[data-filtrar-conta]")) return; const q=normNome(e.target.value); document.querySelectorAll("#l-contas .row").forEach(r=>r.hidden=!normNome(r.textContent).includes(q)); });
 function ajustarFab(){
   const v=S.view, f=$("#fab");
   f.textContent = v==="interessados" ? "+ Interessado" : v==="despesas" ? "+ Despesa" : v==="estoque" ? "+ Estoque" : "+ Pedido";
@@ -1533,6 +1593,7 @@ async function baixarBackup(btn){
     const wb=X.utils.book_new();
     const add=(nome,rows,vazio)=>{ const r=rows.length?rows:[{[vazio]:""}]; const ws=X.utils.json_to_sheet(r); const cols=Object.keys(r[0]); ws["!cols"]=cols.map(c=>({wch:Math.min(40,Math.max(c.length+2,...r.map(x=>String(x[c]??"").length+1)))})); X.utils.book_append_sheet(wb,ws,nome); };
     add("Pedidos",ped,"Sem pedidos"); add("Pagamentos",pag,"Sem pagamentos"); add("Clientes",cli,"Sem clientes"); add("Despesas",desp,"Sem despesas"); add("Lotes",lot,"Sem lotes"); add("Estoque",estq,"Sem estoque"); add("Interessados",inte,"Sem interessados");
+    add("Contas a pagar",(S.contas||[]).map(c=>({Credor:c.credor,Descrição:c.descricao,Categoria:CAT_CONTA[c.categoria]||c.categoria,Total:c.total,Pago:pagoDe(c),Saldo:saldoDe(c),Vencimento:c.vencimento,Situação:situacaoConta(c),Parcela:c.parcelas>1?c.parcela+"/"+c.parcelas:"",Pagamentos:(c.pagamentos||[]).map(x=>x.data+" "+x.valor+" "+(FORMAS[x.forma]||"")).join("; "),Observações:c.obs||"",ID:c.id})),"Contas");
     X.writeFile(wb,`kabide10-backup-${hoje()}.xlsx`);
     toast("Backup baixado");
   }catch(e){ toast("Não deu pra gerar a planilha. Confira a internet e tente de novo."); }
