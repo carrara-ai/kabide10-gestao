@@ -259,6 +259,23 @@ nav.tabs [data-v="ajustes"]{--i:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http
  .fld input,.fld select,.fld textarea,.toolbar input,.toolbar select,.item input,.item select{font-size:16px}
 }
 @media (max-width:420px){.kpis{grid-template-columns:1fr 1fr}.kpi{padding:12px}.kpi .val{font-size:19px;overflow-wrap:anywhere}}
+
+/* ===== fase 2 ===== */
+.exec .hi{grid-column:span 2}.exec .hi .val{font-size:40px}.exec .graf{grid-column:1/-1}
+.peca{grid-template-columns:1fr auto;align-content:start;overflow:hidden}
+.arte{grid-column:1/-1;position:relative;display:grid;place-items:center;height:120px;margin:-12px -14px 6px;background:radial-gradient(120% 100% at 50% 0,#26301a,#10120d)}
+.arte svg{width:72px;fill:none;stroke:#b1fc0c;stroke-width:1}.arte b{position:absolute;left:12px;bottom:6px;font:900 30px var(--display);color:#eef2e6}
+.arte .pill{position:absolute;right:10px;top:10px;color:#f2b441}
+#v-estoque .list{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+.rec{display:none}
+@media (min-width:960px){
+ .exec{grid-template-columns:repeat(4,1fr)}.exec .hi{grid-row:span 2;display:flex;flex-direction:column;justify-content:center}.exec .hi .val{font-size:52px}
+ body:has(#tabs:not([hidden])) .rec{display:block;position:fixed;top:12px;right:14px;z-index:8;width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer}
+ body.mini:has(#tabs:not([hidden])){padding-left:76px}
+ body.mini:has(#tabs:not([hidden])) header.top{width:76px}
+ body.mini .brand::before,body.mini #user-email,body.mini nav.tabs button::after,body.mini nav.tabs .cnt{display:none}
+ body.mini nav.tabs button{font-size:0;justify-content:center}
+}
 </style>
 </head>
 <body>
@@ -308,6 +325,7 @@ nav.tabs [data-v="ajustes"]{--i:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http
   <section class="view" id="v-ajustes" hidden></section>
 </main>
 
+<button class="rec" id="rec" type="button" aria-label="Recolher ou abrir o menu">⇆</button>
 <button class="fab" id="fab" hidden>+ Pedido</button>
 <div id="modal"></div>
 <div class="toast" id="toast" hidden></div>
@@ -495,6 +513,9 @@ onAuthStateChanged(auth, user=>{
 /* ===== navegação ===== */
 const VIEWS=["resumo","pedidos","lotes","estoque","clientes","despesas","relatorios","interessados","ajustes"];
 $("#tabs").addEventListener("click", e=>{ const b=e.target.closest("button[data-v]"); if(!b) return; irPara(b.dataset.v); });
+try{ document.body.classList.toggle("mini",localStorage.getItem("k10-mini")==="1"); }catch(_){}
+$("#rec").addEventListener("click",()=>{ const m=document.body.classList.toggle("mini"); try{ localStorage.setItem("k10-mini",m?"1":"0"); }catch(_){} });
+document.querySelectorAll("#tabs button").forEach(b=>b.title=b.firstChild.textContent);
 function ajustarFab(){
   const v=S.view, f=$("#fab");
   f.textContent = v==="interessados" ? "+ Interessado" : v==="despesas" ? "+ Despesa" : v==="estoque" ? "+ Estoque" : "+ Pedido";
@@ -536,6 +557,7 @@ function render(){
   $("#c-est").textContent = estDisponivel().reduce((a,e)=>a+(e.qtd||0),0)||"";
   $("#c-int").textContent = S.interessados.filter(i=>i.situacao==="aberto").length||"";
   ({resumo:rResumo,pedidos:rPedidos,lotes:rLotes,estoque:rEstoque,clientes:rClientes,despesas:rDespesas,relatorios:rRelatorios,interessados:rInteressados,ajustes:rAjustes})[S.view]();
+  if(S.view==="estoque") filtrarEst();
 }
 
 /* ----- Resumo ----- */
@@ -565,12 +587,13 @@ function rResumo(){
 
   $("#v-resumo").innerHTML = `${head}
     ${meta?`<div class="box"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><h3 style="margin:0">Meta do mês</h3><span class="num">${brl(fat)} de ${brl(meta)}</span></div><div class="bar big"><i style="width:${pctMeta}%"></i></div><p class="tip">${fat>=meta?"<b>Meta batida!</b>":"Faltam <b>"+brl(meta-fat)+"</b> ("+pctMeta+"% feito)."}</p></div>`:""}
-    <div class="kpis">
+    <div class="kpis exec">
       <div class="kpi hi"><div class="lab">Faturamento</div><div class="val">${brl(fat)}</div><div class="sub">${doMes.length} pedido${doMes.length===1?"":"s"} · ${doMes.reduce((a,p)=>a+pecasDe(p),0)} camisas</div></div>
       <div class="kpi"><div class="lab">Lucro real</div><div class="val ${real<0?"neg":""}">${brl(real)}</div><div class="sub">bruto ${brl(luc)} − despesas ${brl(despMes)}</div></div>
       <div class="kpi"><div class="lab">A receber</div><div class="val">${brl(aReceber.reduce((a,p)=>a+faltaDe(p),0))}</div><div class="sub">${aReceber.length} pedido${aReceber.length===1?"":"s"} com valor em aberto</div></div>
       <div class="kpi"><div class="lab">Em andamento</div><div class="val">${and.length}</div><div class="sub">pagos, encomendados ou já chegaram</div></div>
       <div class="kpi"><div class="lab">Desde o início</div><div class="val">${brl(fatTot)}</div><div class="sub">lucro real ${brl(lucTot-despTot)} · ${todos.length} pedido${todos.length===1?"":"s"}</div></div>
+      <div class="box graf"><h3>Faturamento nos últimos 6 meses</h3>${grafico6()}</div>
     </div>
     <div class="box"><h3>O que fazer agora</h3>
       ${!S.ready.pedidos?`<p class="muted">Carregando dados da loja…</p>`: al.length?`<div class="alerts">${al.join("")}</div>`:`<div class="empty"><strong>Nada pendente.</strong>Quando um cliente precisar de notícia, um lote estiver pronto ou uma camisa chegar, aparece aqui.</div>`}
@@ -697,7 +720,7 @@ function linhaEst(e){
   const un=(typeof e.custoUnit==="number"?e.custoUnit:custoUnit(e.tipo,1))+custoExtras(e);
   const sub = e.status==="encomendado" ? `chega até ${fmtD(previsao(e.dataEncomenda))}` : e.status==="disponivel" ? `chegou em ${fmtD(e.dataChegada)}${e.dataChegada&&diasEntre(e.dataChegada,hoje())>=30?` · <b class="warn">parada há ${diasEntre(e.dataChegada,hoje())} dias</b>`:""}` : e.status==="planejado" ? "entra no próximo lote" : `vendida${(e.vendas||[]).length>1?"s":""}`;
   const vend=(e.vendas||[]).length?`<div class="d">Vendas: ${e.vendas.map(v=>`${num(v.numero)} ${esc(v.cliente)} (${v.qtd})`).join(", ")}</div>`:"";
-  return `<div class="row"><div class="main"><div class="t">${esc(e.camisa)}</div><div class="d">${esc(desc)}</div><div class="d">${sub}${typeof e.custoUnit==="number"||e.status!=="planejado"?` · custo ${brl(un)} cada · vende por ${brl(precoPeca(e))}`:""}</div>${vend}</div>
+  return `<div class="row peca" data-n="${esc((e.camisa||"").toLowerCase())}" data-t="${esc(e.tamanho||"")}"><div class="arte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3l-6 4 3 4 2-1v11h8V10l2 1 3-4-6-4a3 3 0 0 1-6 0"/></svg><b>${esc(e.tamanho||"")}</b>${e.status==="disponivel"&&e.qtd===1?`<span class="pill s-aguardando">Última unidade</span>`:""}</div><div class="main"><div class="t">${esc(e.camisa)}</div><div class="d">${esc(desc)}</div><div class="d">${sub}${typeof e.custoUnit==="number"||e.status!=="planejado"?` · custo ${brl(un)} cada · vende por ${brl(precoPeca(e))}`:""}</div>${vend}</div>
     <div class="r"><div class="num" style="font-weight:600;font-size:18px">${e.qtd||0}</div><div class="d">${(e.qtd||0)===1?"camisa":"camisas"}</div></div>
     <div class="acts">${e.status==="disponivel"&&(e.qtd||0)>0?`<button class="btn sm pri" data-vender="${e.id}">Vender</button>`:""}<button class="btn sm" data-ede="${e.id}">Editar</button></div></div>`;
 }
@@ -714,11 +737,14 @@ function rEstoque(){
       <div class="kpi"><div class="lab">A caminho</div><div class="val">${soma(cam)}</div><div class="sub">${soma(plan)} no próximo lote</div></div>
     </div>
     ${!S.estoque.length?`<div class="empty"><strong>Nenhuma camisa no estoque.</strong>Toque em “+ Estoque” pra adicionar camisas sem cliente. Escolha “No próximo lote” e elas entram junto com os pedidos, contando pro desconto do fornecedor.</div>`:`
+    <div class="toolbar"><input type="search" id="fe-q" placeholder="Buscar camisa" aria-label="Buscar camisa" value="${esc(S.feq||"")}"><select id="fe-t" aria-label="Tamanho"><option value="">Todos os tamanhos</option>${[...new Set(S.estoque.map(e=>e.tamanho).filter(Boolean))].map(t=>`<option ${t===S.fet?"selected":""}>${esc(t)}</option>`).join("")}</select></div>
     ${bloco("Comigo, pra vender",disp,"Nenhuma camisa disponível agora.")}
     ${bloco("A caminho",cam,"Nada a caminho.")}
     ${bloco("No próximo lote",plan,"Nenhuma camisa de estoque esperando encomenda.")}
     ${esg.length?`<details class="box"><summary>Esgotadas (${esg.length})</summary><div class="list" style="margin-top:10px">${ord(esg).map(linhaEst).join("")}</div></details>`:""}`}`;
 }
+function filtrarEst(){ const q=(S.feq||"").toLowerCase(), t=S.fet||""; document.querySelectorAll("#v-estoque .peca").forEach(c=>c.hidden=!(c.dataset.n.includes(q)&&(!t||c.dataset.t===t))); }
+document.addEventListener("input",e=>{ if(e.target.id==="fe-q") S.feq=e.target.value; else if(e.target.id==="fe-t") S.fet=e.target.value; else return; filtrarEst(); });
 /* várias camisas de uma vez: uma linha por modelo e tamanho */
 function formEstoqueVarios(sitInicial){
   let linhas=[{camisa:"",tipo:"torcedor",tamanho:"G",qtd:1,extras:[]}];
@@ -900,6 +926,12 @@ function rDespesas(){
 }
 
 /* ----- Relatórios ----- */
+function grafico6(){
+  const v=S.pedidos.filter(vendido), d=new Date(); d.setDate(1);
+  const l=[5,4,3,2,1,0].map(i=>{ const m=isoD(new Date(d.getFullYear(),d.getMonth()-i,1)).slice(0,7); return {m,f:v.filter(p=>(p.dataPedido||"").startsWith(m)).reduce((a,p)=>a+valorPedido(p),0)}; });
+  const max=Math.max(1,...l.map(x=>x.f));
+  return `<div class="chart">${l.map(x=>`<div class="col"><div class="bars"><i class="f" style="height:${100*x.f/max}%" title="${brl(x.f)}"></i></div><span class="num">${x.f?Math.round(x.f):"–"}</span><b>${nomeDoMes(x.m).slice(0,3)}</b></div>`).join("")}</div>`;
+}
 function rRelatorios(){
   const vend=S.pedidos.filter(vendido);
   const meses=[]; { const d=new Date(); d.setDate(1); for(let i=5;i>=0;i--){ const x=new Date(d.getFullYear(),d.getMonth()-i,1); meses.push(isoD(x).slice(0,7)); } }
