@@ -276,6 +276,19 @@ nav.tabs [data-v="ajustes"]{--i:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http
  body.mini .brand::before,body.mini #user-email,body.mini nav.tabs button::after,body.mini nav.tabs .cnt{display:none}
  body.mini nav.tabs button{font-size:0;justify-content:center}
 }
+
+/* ===== fase 3 ===== */
+.funil{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px}
+.funil button{display:grid;gap:2px;text-align:left;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--panel);cursor:pointer}
+.funil b{font-size:22px}.funil span{font-size:12px;color:var(--muted)}
+.funil [aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 -3px var(--accent)}
+.ped{box-shadow:inset 4px 0 var(--c,var(--line))}
+.s-b-aguardando{--c:var(--warn)}.s-b-pago{--c:var(--info)}.s-b-encomendado{--c:var(--accent)}.s-b-recebido{--c:var(--ok)}.s-b-cancelado,.ped.late{--c:var(--bad)}
+.av{display:inline-grid;place-items:center;width:34px;height:34px;margin-right:10px;border-radius:50%;background:var(--panel-2);color:var(--accent);font:900 18px var(--display);vertical-align:middle}
+.sheet>h2{position:sticky;top:-18px;z-index:1;background:var(--panel);margin:-18px 0 0;padding:16px 0 10px;border-bottom:1px solid var(--line)}
+.fld input:focus,.fld select:focus,.fld textarea:focus{border-color:var(--accent)}
+.item,.grp{border-radius:14px}
+@media (max-width:599px){.funil{grid-template-columns:repeat(4,1fr);gap:6px}.funil button{padding:8px 6px;text-align:center;align-content:start}.funil b{font-size:18px}.funil span{font-size:10px;overflow-wrap:anywhere}}
 </style>
 </head>
 <body>
@@ -616,8 +629,8 @@ function linhaPedido(p){
   const v=valorPedido(p), c=custoPedido(p), n=pecasDe(p), falta=faltaDe(p), rec=recebidoDe(p);
   const pv = p.status==="encomendado" ? ` · chega até ${fmtD(previsao(p.dataEncomenda))}` : "";
   const ent = p.entrega&&p.entrega.tipo ? ` · ${ENTREGAS[p.entrega.tipo]}${p.entrega.data?" "+fmtD(p.entrega.data):""}` : "";
-  return `<div class="row">
-    <div class="main"><div class="t"><span class="muted num">${num(p.numero)}</span> ${esc(p.cliente)}</div>
+  return `<div class="row ped s-b-${p.status}${atrasado(p)?" late":""}">
+    <div class="main"><div class="t">${atrasado(p)?'<span class="pill s-cancelado">Atrasado</span> ':""}<span class="muted num">${num(p.numero)}</span> ${esc(p.cliente)}</div>
       ${itensDe(p).map(it=>`<div class="d">${esc(nomeItem(it))}${it.foto?` · <a href="${esc(it.foto)}" target="_blank" rel="noopener">foto</a>`:""}</div>`).join("")}
       <div class="d">${n>1?n+" camisas · ":""}Pedido em ${fmtD(p.dataPedido)}${pv}${ent}</div>
       ${ativo(p)&&falta>0&&rec>0?`<div class="d"><span class="pill s-aguardando">Sinal ${brl(rec)} · falta ${brl(falta)}</span></div>`:ativo(p)&&falta>0&&p.status!=="aguardando"?`<div class="d"><span class="pill s-aguardando">Falta receber ${brl(falta)}</span></div>`:""}</div>
@@ -637,7 +650,9 @@ function rPedidos(){
   else if(f!=="todos") l=l.filter(p=>p.status===f);
   if(q) l=l.filter(p=>normNome(num(p.numero)+" "+p.numero+" "+p.cliente+" "+camisasTxt(p)+" "+(p.contato||"")).includes(q));
   const foco=document.activeElement&&document.activeElement.id==="busca";
+  const paineis=[["ativos","Em aberto",S.pedidos.filter(x=>!["entregue","cancelado"].includes(x.status))],["receber","A receber",S.pedidos.filter(x=>faltaDe(x)>0&&ativo(x))],...STATUS.map(([k,n])=>[k,n,S.pedidos.filter(x=>x.status===k)])];
   $("#v-pedidos").innerHTML = `
+    <div class="funil">${paineis.map(([k,n,x])=>`<button type="button" data-f="${k}" aria-pressed="${f===k}"><b class="num">${x.length}</b><span>${n}</span></button>`).join("")}</div>
     <div class="toolbar">
       <input id="busca" type="search" placeholder="Buscar nº, cliente ou camisa" value="${esc(S.busca)}" aria-label="Buscar pedidos">
       <select id="filtro" aria-label="Filtrar pedidos">
@@ -888,7 +903,7 @@ function listaClientes(){
 const docCliente = k => k.replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,120)||"sem-nome";
 function rClientes(){
   const foco=document.activeElement&&document.activeElement.id==="busca-cli";
-  const q=normNome(S.buscaCli), todos=listaClientes(), l=q?todos.filter(c=>normNome(c.nome+" "+c.contato).includes(q)):todos;
+  const q=normNome(S.buscaCli), todos=listaClientes(), fc=S.fcli||"todos", l=todos.filter(c=>(!q||normNome(c.nome+" "+c.contato).includes(q))&&(fc==="voltaram"?c.n>=2:fc==="premio"?c.premios>c.usados:true));
   const voltaram=todos.filter(c=>c.n>=2).length, meta=CFG.fidelidade.camisas||0;
   const comPremio=todos.filter(c=>c.premios>c.usados);
   $("#v-clientes").innerHTML=`
@@ -897,20 +912,32 @@ function rClientes(){
       <div class="kpi hi"><div class="lab">Voltaram a comprar</div><div class="val">${voltaram}</div><div class="sub">${todos.length?Math.round(100*voltaram/todos.length)+"% dos clientes":"—"}</div></div>
       ${meta?`<div class="kpi"><div class="lab">Prêmios pra entregar</div><div class="val">${comPremio.reduce((a,c)=>a+c.premios-c.usados,0)}</div><div class="sub">a cada ${meta} camisas: ${esc(CFG.fidelidade.premio)}</div></div>`:""}
     </div>
-    <div class="toolbar"><input id="busca-cli" type="search" placeholder="Buscar cliente" value="${esc(S.buscaCli)}" aria-label="Buscar cliente"></div>
+    <div class="toolbar"><input id="busca-cli" type="search" placeholder="Buscar cliente" value="${esc(S.buscaCli)}" aria-label="Buscar cliente">${[["todos","Todos"],["voltaram","Voltaram"],["premio","Com prêmio"]].map(([k,n])=>`<button type="button" class="btn${fc===k?" pri":""}" data-fc="${k}">${n}</button>`).join("")}</div>
     ${!todos.length?`<div class="empty"><strong>Nenhum cliente ainda.</strong>A lista monta sozinha a partir dos pedidos registrados.</div>`:
       l.length?`<div class="list">${l.map(c=>{
         const tem=c.premios-c.usados;
         return `<div class="row">
-        <div class="main"><div class="t">${esc(c.nome)} ${c.n>=3?'<span class="pill s-recebido">Fiel</span>':c.n===2?'<span class="pill s-pago">Voltou</span>':""}</div>
+        <div class="main"><div class="t"><span class="av">${esc(c.nome.trim().slice(0,1).toUpperCase())}</span>${esc(c.nome)} ${c.n>=3?'<span class="pill s-recebido">Fiel</span>':c.n===2?'<span class="pill s-pago">Voltou</span>':""}</div>
           <div class="d">${c.n} pedido${c.n>1?"s":""} · ${c.camisas} camisa${c.camisas===1?"":"s"} paga${c.camisas===1?"":"s"} · última em ${fmtD(c.ultima)}${c.contato?" · "+esc(c.contato):""}</div>
           <div class="d">${esc([...new Set(c.peds.flatMap(p=>itensDe(p).map(it=>it.camisa)))].filter(Boolean).join(", "))}</div>
           ${meta?`<div class="d">${tem>0?`<span class="pill s-recebido">Tem ${tem} prêmio${tem>1?"s":""}: ${esc(CFG.fidelidade.premio)}</span>`:`Faltam ${c.faltam} camisa${c.faltam>1?"s":""} pro próximo prêmio`}</div><div class="bar"><i style="width:${100*((c.camisas%meta)/meta)}%"></i></div>`:""}</div>
         <div class="r"><div class="num" style="font-weight:600">${brl(c.total)}</div><div class="d">gasto</div></div>
-        ${tem>0?`<div class="acts"><button class="btn sm" data-premio="${esc(c.chave)}">Prêmio entregue</button></div>`:""}
-      </div>`;}).join("")}</div>`:`<div class="empty">Nenhum cliente com esse nome.</div>`}`;
+        <div class="acts"><button class="btn sm" data-ficha="${esc(c.chave)}">Ver histórico</button>${tem>0?`<button class="btn sm" data-premio="${esc(c.chave)}">Prêmio entregue</button>`:""}</div>
+      </div>`;}).join("")}</div>`:`<div class="empty">Nenhum cliente com essa busca ou filtro.</div>`}`;
   if(foco){ const i=$("#busca-cli"); i.focus(); i.setSelectionRange(i.value.length,i.value.length); }
 }
+
+function fichaCliente(k){
+  const c=listaClientes().find(x=>x.chave===k); if(!c) return;
+  const h=c.peds.slice().sort((a,b)=>(b.dataPedido||"").localeCompare(a.dataPedido||""));
+  abrirModal(`<h2>${esc(c.nome)}</h2><p class="muted" style="margin:0">${esc(c.contato||"Sem contato cadastrado")}</p>
+    <div class="calc"><div><span>Total gasto</span><b class="num">${brl(c.total)}</b></div><div><span>Pedidos</span><b>${c.n}</b></div><div><span>Camisas pagas</span><b>${c.camisas}</b></div></div>
+    <div class="list">${h.map(p=>`<div class="row"><div class="main"><div class="t">${num(p.numero)} · ${fmtD(p.dataPedido)}</div><div class="d">${esc(camisasTxt(p))}</div></div><div class="r num">${brl(valorPedido(p))}<div class="d">${(STATUS.find(x=>x[0]===p.status)||[])[1]||""}</div></div></div>`).join("")}</div>
+    <div class="sheet-acts"><span></span><button type="button" class="btn" data-close>Fechar</button></div>`);
+}
+document.addEventListener("click",e=>{ const b=e.target.closest("[data-f],[data-fc],[data-ficha]"); if(!b) return;
+  if(b.dataset.ficha!==undefined) return fichaCliente(b.dataset.ficha);
+  if(b.dataset.f) S.filtro=b.dataset.f; else S.fcli=b.dataset.fc; render(); });
 
 /* ----- Despesas ----- */
 function rDespesas(){
