@@ -337,6 +337,10 @@ button.alert,button.row{text-align:left;width:100%;cursor:pointer}
 .calc b{text-align:right;overflow-wrap:anywhere}
 .tempo{margin:0;padding:0 0 0 18px;list-style:none;border-left:2px solid var(--line)}.tempo li{position:relative;padding:0 0 12px}.tempo li::before{content:"";position:absolute;left:-24px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--accent)}
 .fld input:user-invalid,.fld select:user-invalid{border-color:var(--bad)}
+
+.rola{overflow-x:auto}.rola td,.rola th{padding:6px 4px;font-size:13px;white-space:nowrap}
+@media print{body:has(#modal .sheet){background:#fff!important;padding:0!important}body:has(#modal .sheet)>:not(#modal){display:none!important}body:has(#modal .sheet) #modal,#modal .ov,#modal .sheet[role=dialog]{position:static!important;background:#fff!important;color:#000!important;backdrop-filter:none;height:auto;max-height:none;overflow:visible;box-shadow:none}#modal .sheet *{color:#000!important;background:transparent!important}#modal .sheet-acts{display:none}#modal .sheet::before{content:"KABIDE 10";font:900 28px var(--display)}}
+@media print{#modal .interno{display:none!important}#modal .ov{display:block!important}#modal .sheet[role=dialog]{width:100%!important;max-width:100%!important;border:0!important;border-radius:0!important;margin:0!important}#modal .sheet>h2{position:static!important;margin:0!important}}
 </style>
 </head>
 <body>
@@ -605,6 +609,9 @@ function compor(v){
     const bar=caixa("toolbar",[]); bar.innerHTML=`<input type="search" data-filtrar="${v}" aria-label="Filtrar lista" placeholder="${v==="despesas"?"Buscar descrição ou categoria":"Buscar nome, camisa ou contato"}">`;
     el.querySelector(v==="despesas"?".col-a":".quadro").before(bar);
   }
+  if(v==="despesas") el.querySelector(".col-a").insertAdjacentHTML("beforeend",blocoFluxo()+blocoReceber());
+  if(v==="relatorios") el.insertAdjacentHTML("beforeend",blocoGiro());
+  if(v==="estoque") el.querySelector(".toolbar").insertAdjacentHTML("beforeend",'<button type="button" class="btn" id="cat">Copiar catálogo</button>');
   if(v==="resumo") el.querySelector(".col-a")?.insertAdjacentHTML("beforeend",blocoCaixa());
   if(v==="lotes"){
     const soma=st=>S.pedidos.filter(p=>p.status===st).reduce((a,p)=>a+pecasDe(p),0)+S.estoque.filter(e=>e.status===(st==="recebido"?"disponivel":st)).reduce((a,e)=>a+(e.qtd||0),0);
@@ -655,14 +662,40 @@ function fichaPedido(id){
   abrirModal(`<h2>Pedido ${num(p.numero)||""}</h2>
   ${grupo("Cliente",linha(esc(p.cliente),esc(p.contato||"sem contato")))}
   ${grupo("Camisas",itensDe(p).map(it=>linha(esc(nomeItem(it)),(it.qtd||1)+" un.")).join(""))}
-  ${grupo("Valores",linha("Venda",brl(valorPedido(p)))+linha("Custo"+(custoFixo(p)?"":" (estimado)"),brl(custoPedido(p)))+linha("Lucro",brl(valorPedido(p)-custoPedido(p)))+linha("Recebido",brl(recebidoDe(p)))+linha("Falta",brl(faltaDe(p))))}
+  ${grupo("Valores",linha("Venda",brl(valorPedido(p)))+`<div class="interno"><span>Custo${custoFixo(p)?"":" (estimado)"}</span><b>${brl(custoPedido(p))}</b></div><div class="interno"><span>Lucro</span><b>${brl(valorPedido(p)-custoPedido(p))}</b></div>`+linha("Recebido",brl(recebidoDe(p)))+linha("Falta",brl(faltaDe(p))))}
   ${grupo("Pagamentos",(p.pagamentos||[]).map(x=>linha(esc(FORMAS[x.forma]||"Não informado")+(x.data?" · "+fmtD(x.data):""),brl(x.valor))).join("")||"Nenhum pagamento registrado.")}
   ${grupo("Prazo e entrega",[["Situação",(STATUS.find(x=>x[0]===p.status)||[])[1]],["Pedido em",p.dataPedido&&fmtD(p.dataPedido)],["Encomendado em",p.dataEncomenda&&fmtD(p.dataEncomenda)],["Previsão",p.dataEncomenda&&fmtD(previsao(p.dataEncomenda))],["Chegou em",p.dataChegada&&fmtD(p.dataChegada)],["Entregue em",p.dataEntrega&&fmtD(p.dataEntrega)],["Entrega",ENTREGAS[en.tipo]],["Local",esc(en.endereco)],["Rastreio",esc(en.rastreio)],["Observações",esc(p.obs)]].filter(x=>x[1]).map(x=>linha(...x)).join(""))}
-  <h4 class="etapa">Linha do tempo</h4><ol class="tempo">${(p.historico||[]).slice().reverse().map(h=>`<li><b>${esc(h.acao)}</b><br><span class="muted small">${new Date(h.t).toLocaleString("pt-BR")} · ${esc(h.quem)}</span></li>`).join("")||"<li>Sem registros.</li>"}</ol>
-  <div class="sheet-acts"><span></span><button type="button" class="btn" data-close>Fechar</button></div>`);
+  <h4 class="etapa interno">Linha do tempo</h4><ol class="tempo interno">${(p.historico||[]).slice().reverse().map(h=>`<li><b>${esc(h.acao)}</b><br><span class="muted small">${new Date(h.t).toLocaleString("pt-BR")} · ${esc(h.quem)}</span></li>`).join("")||"<li>Sem registros.</li>"}</ol>
+  <div class="sheet-acts"><button type="button" class="btn" id="imprimir">Imprimir / PDF</button><button type="button" class="btn" data-close>Fechar</button></div>`);
 }
 document.addEventListener("click",e=>{ const b=e.target.closest("[data-det]"); if(b) fichaPedido(b.dataset.det); });
 document.addEventListener("change",e=>{ if(e.target.id==="ord-cli"){ S.ordCli=e.target.value; render(); } });
+function blocoFluxo(){
+  const d=new Date(); d.setDate(1);
+  const linhas=[0,1,2,3,4,5].map(i=>{ const m=isoD(new Date(d.getFullYear(),d.getMonth()-i,1)).slice(0,7);
+    let ent=0; S.pedidos.forEach(p=>{ if(Array.isArray(p.pagamentos)) p.pagamentos.forEach(x=>{ if((x.data||p.dataPedido||"").startsWith(m)) ent+=x.valor||0; }); else if((p.dataPedido||"").startsWith(m)) ent+=recebidoDe(p); });
+    const sai=S.despesas.filter(x=>(x.data||"").startsWith(m)).reduce((a,x)=>a+(x.valor||0),0);
+    return `<tr><td>${nomeDoMes(m).slice(0,3)}</td><td>${brl(ent)}</td><td>${brl(sai)}</td><td><b>${brl(ent-sai)}</b></td></tr>`; });
+  return `<div class="box"><h3>Fluxo de caixa</h3><div class="rola"><table><thead><tr><th>Mês</th><th>Entrou</th><th>Despesas</th><th>Diferença</th></tr></thead><tbody>${linhas.join("")}</tbody></table></div><p class="tip">Não desconta o pagamento ao fornecedor, só o que está lançado em Despesas. Não é saldo de conta.</p></div>`;
+}
+function blocoReceber(){
+  const l=S.pedidos.filter(p=>faltaDe(p)>0).sort((a,b)=>(a.dataPedido||"").localeCompare(b.dataPedido||""));
+  return `<div class="box"><h3>Contas a receber · ${brl(l.reduce((a,p)=>a+faltaDe(p),0))}</h3><div class="list">${l.map(p=>`<button type="button" class="row btn" data-det="${p.id}"><span class="main"><span class="t">${esc(p.cliente)}</span><br><span class="d">${num(p.numero)}${p.dataPedido?` · há ${diasEntre(p.dataPedido,hoje())} dias`:""}</span></span><b class="num">${brl(faltaDe(p))}</b></button>`).join("")||"<p class='muted'>Ninguém devendo.</p>"}</div></div>`;
+}
+function blocoGiro(){
+  const q={}; S.pedidos.filter(vendido).forEach(p=>itensDe(p).forEach(it=>{ const k=(it.camisa||"Sem nome").trim(); q[k]=(q[k]||0)+(it.qtd||1); }));
+  const top=Object.entries(q).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  const par=S.estoque.filter(e=>e.status==="disponivel"&&e.dataChegada&&diasEntre(e.dataChegada,hoje())>=30);
+  return `<div class="box"><h3>Mais vendidas</h3>${top.length?barras(top.map(([k,n])=>[k,n,n+" un."])):"<p class='muted'>Sem vendas.</p>"}</div><div class="box"><h3>Paradas há 30 dias ou mais</h3>${par.map(e=>`<p>${esc(e.camisa)} · ${esc(e.tamanho||"")} · ${e.qtd} un. · ${diasEntre(e.dataChegada,hoje())} dias</p>`).join("")||"<p class='muted'>Nenhuma.</p>"}</div>`;
+}
+function textoCatalogo(){
+  return "*KABIDE 10 — Pronta entrega*\n\n"+S.estoque.filter(e=>e.status==="disponivel"&&e.qtd>0).map(e=>`• ${e.camisa} (${TIPOS[e.tipo]?.nome||e.tipo}) — tam. ${e.tamanho} — ${brl(precoPeca(e))}`).join("\n");
+}
+document.addEventListener("click",e=>{
+  if(e.target.id==="imprimir") return window.print();
+  if(e.target.id==="cat"){ const b=e.target; const manual=()=>abrirModal(`<h2>Catálogo</h2><div class="fld"><textarea rows="12" readonly aria-label="Texto do catálogo">${esc(textoCatalogo())}</textarea></div><div class="sheet-acts"><span></span><button type="button" class="btn" data-close>Fechar</button></div>`);
+    if(navigator.clipboard) navigator.clipboard.writeText(textoCatalogo()).then(()=>b.textContent="Copiado!",manual); else manual(); }
+});
 function ajustarFab(){
   const v=S.view, f=$("#fab");
   f.textContent = v==="interessados" ? "+ Interessado" : v==="despesas" ? "+ Despesa" : v==="estoque" ? "+ Estoque" : "+ Pedido";
